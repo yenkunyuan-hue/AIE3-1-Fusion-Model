@@ -1,0 +1,14 @@
+# 单模态预训练脚本
+find_weight/
+
+# 数据集
+data/
+
+# 训练输出的权重（sonar_train.py 默认存到 weights/）
+weights/
+*.pt
+*.pth
+
+# Python 缓存和虚拟环境
+__pycache__/
+.venv/
