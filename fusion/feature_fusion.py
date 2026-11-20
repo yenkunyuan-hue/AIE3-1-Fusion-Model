@@ -67,6 +67,7 @@ class DualResNet50(nn.Module):
         c3_stoc = self.son_mha_c3(query=c3_cam_t, key=c3_son_t, value=c3_son_t, need_weights=False)[0]
         c3_ctos = self.cam_mha_c3(query=c3_son_t, key=c3_cam_t, value=c3_cam_t, need_weights=False)[0]
         c3_son_self, c3_cam_self = self.self_attention(c3_cam,c3_son,0)
+
         # attention 输出长度等于 query 的长度，所以按 query 那一边特征图的 (H, W) 还原
         # c3_ctos 的 query 是声呐 → 用声呐的尺寸；c3_stoc 的 query 是相机 → 用相机的尺寸
         c3_son = c3_son_self + self.untokenize(c3_ctos, c3_son.shape[-2:])
@@ -81,6 +82,7 @@ class DualResNet50(nn.Module):
         c4_ctos = self.cam_mha_c4(query=c4_son_t, key=c4_cam_t, value=c4_cam_t, need_weights=False)[0]
         c4_son_self, c4_cam_self = self.self_attention(c4_cam,c4_son,1)
         # 同 C3：按 query 那一边的 (H, W) 还原
+
         c4_son = c4_son_self + self.untokenize(c4_ctos, c4_son.shape[-2:])
         c4_cam = c4_cam_self + self.untokenize(c4_stoc, c4_cam.shape[-2:])
 
@@ -92,6 +94,7 @@ class DualResNet50(nn.Module):
         c5_ctos = self.cam_mha_c5(query=c5_son_t, key=c5_cam_t, value=c5_cam_t, need_weights=False)[0]
         c5_son_self, c5_cam_self = self.self_attention(c5_cam,c5_son,2)
         # 同 C3：按 query 那一边的 (H, W) 还原
+        
         c5_son = c5_son_self + self.untokenize(c5_ctos, c5_son.shape[-2:])
         c5_cam = c5_cam_self + self.untokenize(c5_stoc, c5_cam.shape[-2:])
 

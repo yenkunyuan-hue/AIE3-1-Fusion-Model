@@ -3,11 +3,15 @@ find_weight/
 
 # 数据集
 data/
+data-sonar/
 
 # 训练输出的权重（sonar_train.py 默认存到 weights/）
 weights/
 *.pt
 *.pth
+
+# Claude 会话记录
+CLAUDE.md
 
 # Python 缓存和虚拟环境
 __pycache__/
