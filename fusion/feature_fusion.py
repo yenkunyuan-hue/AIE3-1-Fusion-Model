@@ -22,11 +22,9 @@ class DualResNet50(nn.Module):
 
         self.son_mha_c3 = nn.MultiheadAttention(embed_dim=512, num_heads=4, batch_first=True)
         self.son_mha_c4 = nn.MultiheadAttention(embed_dim=1024, num_heads=8, batch_first=True)
-        self.son_mha_c5 = nn.MultiheadAttention(embed_dim=2048, num_heads=8, batch_first=True)
 
         self.cam_mha_c3 = nn.MultiheadAttention(embed_dim=512, num_heads=4, batch_first=True)
         self.cam_mha_c4 = nn.MultiheadAttention(embed_dim=1024, num_heads=8, batch_first=True)
-        self.cam_mha_c5 = nn.MultiheadAttention(embed_dim=2048, num_heads=8, batch_first=True)
 
         self.FPN_s = FeaturePyramidNetwork(in_channels_list=self.in_channels_list, out_channels=out_channel)
         self.FPN_c = FeaturePyramidNetwork(in_channels_list=self.in_channels_list, out_channels=out_channel)
@@ -88,15 +86,9 @@ class DualResNet50(nn.Module):
 
         c5_son = net_son.layer4(c4_son)
         c5_cam = net_cam.layer4(c4_cam)
-        c5_son_t = self.tokenize(c5_son)
-        c5_cam_t = self.tokenize(c5_cam)
-        c5_stoc = self.son_mha_c5(query=c5_cam_t, key=c5_son_t, value=c5_son_t, need_weights=False)[0]
-        c5_ctos = self.cam_mha_c5(query=c5_son_t, key=c5_cam_t, value=c5_cam_t, need_weights=False)[0]
         c5_son_self, c5_cam_self = self.self_attention(c5_cam,c5_son,2)
-        # 同 C3：按 query 那一边的 (H, W) 还原
-        
-        c5_son = c5_son_self + self.untokenize(c5_ctos, c5_son.shape[-2:])
-        c5_cam = c5_cam_self + self.untokenize(c5_stoc, c5_cam.shape[-2:])
+        c5_son = c5_son_self
+        c5_cam = c5_cam_self
 
         return {"c2":c2_son, "c3":c3_son, "c4":c4_son, "c5":c5_son}, {"c2":c2_cam, "c3":c3_cam, "c4":c4_cam, "c5":c5_cam}
 
