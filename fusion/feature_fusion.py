@@ -93,9 +93,18 @@ class DualResNet50(nn.Module):
         return {"c2":c2_son, "c3":c3_son, "c4":c4_son, "c5":c5_son}, {"c2":c2_cam, "c3":c3_cam, "c4":c4_cam, "c5":c5_cam}
 
     def self_attention(self, cam_feats, sonar_feats, layer_num:int):
-        #(channel_weight + spatial weight + 1) x feature map 
-        cam_feats = (1 + self.camera_ca[layer_num](cam_feats) + self.camera_sa[layer_num](cam_feats)) * cam_feats
-        sonar_feats = (1 + self.sonar_ca[layer_num](sonar_feats) + self.sonar_sa[layer_num](sonar_feats)) * sonar_feats
+        #(CBAM + 1) x feature map 
+        cam_res = cam_feats
+        cam_ca = self.camera_ca[layer_num](cam_feats)
+        cam_feats = cam_res * cam_ca
+        cam_sa = self.camera_sa[layer_num](cam_feats)
+        cam_feats = (1+cam_sa*cam_ca)*cam_res
+
+        son_res = sonar_feats
+        sonar_ca = self.sonar_ca[layer_num](sonar_feats)
+        sonar_feats = son_res * sonar_ca
+        sonar_sa = self.sonar_sa[layer_num](sonar_feats)
+        sonar_feats = (1 + sonar_sa * sonar_ca) * son_res
         return sonar_feats, cam_feats
 
     def tokenize(self, feats):

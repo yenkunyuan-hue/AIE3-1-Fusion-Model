@@ -16,3 +16,6 @@ CLAUDE.md
 # Python 缓存和虚拟环境
 __pycache__/
 .venv/
+
+# 预训练权重（从 weights/ 移过来的）
+fusion/pretrain_weights/
