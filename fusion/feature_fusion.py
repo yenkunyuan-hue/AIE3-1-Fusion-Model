@@ -1,5 +1,4 @@
-
-
+import torch
 import torch.nn as nn
 from torchvision.ops import FeaturePyramidNetwork
 from util.CBAM import ChannelAttention, SpatialAttention
@@ -8,6 +7,16 @@ class DualResNet50(nn.Module):
 
     def __init__(self, model_camera, model_sonar, out_channel=512):
         super().__init__()
+        self.c3_son = nn.Parameter(torch.zeros(1))
+        self.c3_cam = nn.Parameter(torch.zeros(1))
+        self.norm_c3 = nn.LayerNorm(512)
+        self.c4_son = nn.Parameter(torch.zeros(1))
+        self.c4_cam = nn.Parameter(torch.zeros(1))
+        self.norm_c4 = nn.LayerNorm(1024)
+        self.c5_son = nn.Parameter(torch.zeros(1))
+        self.c5_cam = nn.Parameter(torch.zeros(1))
+        self.norm_c5 = nn.LayerNorm(2048)
+        
         self.in_channels_list = [256, 512, 1024, 2048]
         self.camera_ca = nn.ModuleList([ChannelAttention(512),
         ChannelAttention(1024),
@@ -70,8 +79,8 @@ class DualResNet50(nn.Module):
 
         # attention 输出长度等于 query 的长度，所以按 query 那一边特征图的 (H, W) 还原
         # c3_ctos 的 query 是声呐 → 用声呐的尺寸；c3_stoc 的 query 是相机 → 用相机的尺寸
-        c3_son = c3_son + self.untokenize(c3_ctos, c3_son.shape[-2:])
-        c3_cam = c3_cam_self + self.untokenize(c3_stoc, c3_cam.shape[-2:])
+        c3_son = c3_son + self.c3_son * self.untokenize(self.norm_c3(c3_ctos), c3_son.shape[-2:])
+        c3_cam = c3_cam_self + self.c3_cam * self.untokenize(self.norm_c3(c3_stoc), c3_cam.shape[-2:])
 
         c4_son = net_son.layer3(c3_son)     # (B, 1024, 32,  32)   分辨率 1/16
         c4_cam = net_cam.layer3(c3_cam)
@@ -82,9 +91,8 @@ class DualResNet50(nn.Module):
         c4_ctos = self.cam_mha_c4(query=c4_son_t, key=c4_cam_t, value=c4_cam_t, need_weights=False)[0]
         c4_son_self, c4_cam_self = self.self_attention(c4_cam,c4_son,1)
         # 同 C3：按 query 那一边的 (H, W) 还原
-
-        c4_son = c4_son + self.untokenize(c4_ctos, c4_son.shape[-2:])
-        c4_cam = c4_cam_self + self.untokenize(c4_stoc, c4_cam.shape[-2:])
+        c4_son = c4_son + self.c4_son * self.untokenize(self.norm_c4(c4_ctos), c4_son.shape[-2:])
+        c4_cam = c4_cam_self + self.c4_cam * self.untokenize(self.norm_c4(c4_stoc), c4_cam.shape[-2:])
 
         c5_son = net_son.layer4(c4_son)
         c5_cam = net_cam.layer4(c4_cam)
@@ -93,8 +101,8 @@ class DualResNet50(nn.Module):
         c5_cam_t = self.tokenize(c5_cam)
         c5_stoc = self.son_mha_c5(query=c5_cam_t, key=c5_son_t, value=c5_son_t, need_weights=False)[0]
         c5_ctos = self.cam_mha_c5(query=c5_son_t, key=c5_cam_t, value=c5_cam_t, need_weights=False)[0]
-        c5_son = c5_son + self.untokenize(c5_ctos, c5_son.shape[-2:])
-        c5_cam = c5_cam_self + self.untokenize(c5_stoc, c5_cam.shape[-2:])
+        c5_son = c5_son + self.c5_son * self.untokenize(self.norm_c5(c5_ctos), c5_son.shape[-2:])
+        c5_cam = c5_cam_self + self.c5_cam * self.untokenize(self.norm_c5(c5_stoc), c5_cam.shape[-2:])
 
         return {"c2":c2_son, "c3":c3_son, "c4":c4_son, "c5":c5_son}, {"c2":c2_cam, "c3":c3_cam, "c4":c4_cam, "c5":c5_cam}
 
