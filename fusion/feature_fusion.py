@@ -46,18 +46,17 @@ class DualResNet50(nn.Module):
         net_cam = self.cam
         net_son = self.sonar
 
-        # stem：ResNet 的第一部分
         self.stem_cam = nn.Sequential(
-        net_cam.conv1,       # (B, 64, 256, 256)   7×7 卷积，stride 2
+        net_cam.conv1,       # (B, 64, 256, 256)  
         net_cam.bn1,         # (B, 64, 256, 256)
         net_cam.relu,        # (B, 64, 256, 256)
-        net_cam.maxpool)      # (B, 64, 128, 128)   3×3 池化，stride 2
+        net_cam.maxpool)      # (B, 64, 128, 128)  
 
         self.stem_son = nn.Sequential(
-        net_son.conv1,       # (B, 64, 256, 256)   7×7 卷积，stride 2
+        net_son.conv1,       # (B, 64, 256, 256)  
         net_son.bn1,         # (B, 64, 256, 256)
         net_son.relu,        # (B, 64, 256, 256)
-        net_son.maxpool)      # (B, 64, 128, 128)   3×3 池化，stride 2
+        net_son.maxpool)      # (B, 64, 128, 128)  
     def features(self, x, y):
         """x is camera, y is sonar"""
         net_cam = self.cam
@@ -66,9 +65,9 @@ class DualResNet50(nn.Module):
         x = self.stem_cam(x)
         y = self.stem_son(y)
 
-        c2_cam = net_cam.layer1(x)      # (B, 256,  128, 128)  分辨率 1/4
+        c2_cam = net_cam.layer1(x)      # (B, 256,  128, 128) 
         c2_son = net_son.layer1(y)
-        c3_cam = net_cam.layer2(c2_cam)     # (B, 512,  64,  64)   分辨率 1/8
+        c3_cam = net_cam.layer2(c2_cam)     # (B, 512,  64,  64) 
         c3_son = net_son.layer2(c2_son)
 
         c3_son_t = self.tokenize(c3_son)
@@ -77,8 +76,7 @@ class DualResNet50(nn.Module):
         c3_ctos = self.cam_mha_c3(query=c3_son_t, key=c3_cam_t, value=c3_cam_t, need_weights=False)[0]
         c3_son_self, c3_cam_self = self.self_attention(c3_cam,c3_son,0)
 
-        # attention 输出长度等于 query 的长度，所以按 query 那一边特征图的 (H, W) 还原
-        # c3_ctos 的 query 是声呐 → 用声呐的尺寸；c3_stoc 的 query 是相机 → 用相机的尺寸
+
         c3_son = c3_son + self.c3_son * self.untokenize(self.norm_c3(c3_ctos), c3_son.shape[-2:])
         c3_cam = c3_cam_self + self.c3_cam * self.untokenize(self.norm_c3(c3_stoc), c3_cam.shape[-2:])
 
@@ -90,7 +88,7 @@ class DualResNet50(nn.Module):
         c4_stoc = self.son_mha_c4(query=c4_cam_t, key=c4_son_t, value=c4_son_t, need_weights=False)[0]
         c4_ctos = self.cam_mha_c4(query=c4_son_t, key=c4_cam_t, value=c4_cam_t, need_weights=False)[0]
         c4_son_self, c4_cam_self = self.self_attention(c4_cam,c4_son,1)
-        # 同 C3：按 query 那一边的 (H, W) 还原
+
         c4_son = c4_son + self.c4_son * self.untokenize(self.norm_c4(c4_ctos), c4_son.shape[-2:])
         c4_cam = c4_cam_self + self.c4_cam * self.untokenize(self.norm_c4(c4_stoc), c4_cam.shape[-2:])
 
@@ -132,8 +130,6 @@ class DualResNet50(nn.Module):
         # v = v_proj(feats)
         return feats
     def untokenize(self, feats, hw):
-        # feats: (B, HW, C)，hw: 原特征图的 (H, W)
-        # 通道数和 H、W 都从张量本身取，不再依赖写死的尺寸，任意输入大小都能还原
         B, _, C = feats.shape
         H, W = hw
         feats = feats.transpose(1,2)
