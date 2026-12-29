@@ -1,8 +1,8 @@
 # AIE3-1 Fusion Model
 
-Multimodal underwater object detection models for optical–sonar fusion, developed as part of the AIE3-1 project. The repository provides the core PyTorch architecture for **feature-level fusion** (a dual-branch Faster R-CNN with cross-attention and CBAM) together with an environment-aware **decision-level weight regressor** that predicts optical modality reliability from water turbidity and illumination.
+Multimodal underwater object detection models for optical–sonar fusion, developed as part of the AIE3-1 project (Chapter 6 of the project report). This repository provides the core PyTorch architecture for **feature-level fusion** (dual ResNet-50 Faster R-CNN with CBAM, bidirectional cross-attention, and stepwise gating) alongside the early prototype files for **decision-level environmental weighting**.
 
-> **Repository status (Slurm migration in progress):** This repository currently contains the core model definitions, attention modules, and decision-level weight regressor. The main end-to-end training, evaluation, and inference scripts—together with their Slurm `sbatch` job files and ablation experiment configurations—currently reside on our Slurm HPC cluster and will be cleaned up, consolidated, and uploaded here in subsequent updates.
+> **Repository status (Slurm migration in progress):** This repository currently hosts the core model definitions, attention modules, and early decision-level regression prototype. The full training, evaluation, and inference pipelines—along with Slurm `sbatch` scripts and ablation configurations—currently reside on our Slurm HPC cluster and will be cleaned up, consolidated, and uploaded here in upcoming updates.
 
 ---
 
@@ -12,34 +12,31 @@ Multimodal underwater object detection models for optical–sonar fusion, develo
 AIE3-1-Fusion-Model/
 ├── main.py                              # Model assembly entry point: assemble_model()
 ├── fusion/
-│   ├── feature_fusion.py                # DualResNet50 backbone with CBAM, bidirectional MHA & dual FPNs
+│   ├── feature_fusion.py                # DualResNet50: CBAM, bidirectional MHA, LayerNorm/gates & dual FPNs
 │   ├── dual_CNN.py                      # DualGeneralizedRCNN wrapper (dual RPN + dual RoI heads)
-│   ├── decision_weight_regressor.py     # Random Forest training & 5-fold GroupKFold CV script
-│   ├── decision_fusion.py               # Minimal loader stub for the trained weight regressor
-│   └── regressor_929943.out             # Slurm evaluation log (5-fold GroupKFold MAE results)
+│   ├── decision_weight_regressor.py     # Earlier Random Forest prototype for optical weight regression
+│   ├── decision_fusion.py               # Minimal loader stub for the Random Forest prototype
+│   └── regressor_929943.out             # Slurm 5-fold GroupKFold CV log for the RF prototype
 ├── util/
-│   └── CBAM.py                          # ChannelAttention and SpatialAttention modules
-├── data_weight.csv                      # Environmental turbidity/light -> camera_weight dataset (9,205 rows)
-└── camera_weight_rf.joblib              # Pre-trained RandomForestRegressor checkpoint
+│   └── CBAM.py                          # Serial ChannelAttention and SpatialAttention modules
+├── data_weight.csv                      # LLM-distilled & calibrated turbidity/light weight dataset (9,205 rows)
+└── camera_weight_rf.joblib              # Serialized Random Forest prototype checkpoint
 ```
 
 ---
 
-## 1. Feature-Level Fusion Architecture
+## 1. Feature-Level Fusion (`DualResNet50` + `DualGeneralizedRCNN`)
 
-The feature-level detector (`main.py`, `fusion/feature_fusion.py`, `fusion/dual_CNN.py`) extends TorchVision's Faster R-CNN into a paired two-branch detector (`DualGeneralizedRCNN`) taking synchronized optical camera and sonar images as input.
+The feature-level detector pairs two ResNet-50 Faster R-CNN branches (optical camera and forward-looking sonar) so that each modality can pull complementary cues from the other: optical imagery supplies fine texture and color in clear water, while sonar remains invariant to turbidity and darkness.
 
-### Core Components
+### Architecture & Training Design
 
-| Component | File / Class | Details |
-|---|---|---|
-| Dual Backbone | `fusion/feature_fusion.py` (`DualResNet50`) | Two ResNet-50 encoders (`cam`, `sonar`) extracting multi-scale features `c2`–`c5` with channel sizes `[256, 512, 1024, 2048]`. |
-| Self-Attention (CBAM) | `util/CBAM.py` (`ChannelAttention`, `SpatialAttention`) | Residual CBAM enhancement `(1 + SA * CA) * F` applied at stages `c3`, `c4`, and `c5` with independent weights per stage and modality. |
-| Cross-Modal Attention & Gating | `fusion/feature_fusion.py` | Bidirectional `nn.MultiheadAttention` between flattened optical and sonar tokens at `c3` (512d, 4 heads), `c4` (1024d, 8 heads), and `c5` (2048d, 8 heads), followed by `LayerNorm` and zero-initialized learnable scalar residual gates (`c3_cam`, `c3_son`, `c4_cam`, `c4_son`, `c5_cam`, `c5_son`). |
-| Dual Feature Pyramids | `fusion/feature_fusion.py` (`FPN_c`, `FPN_s`) | Separate `FeaturePyramidNetwork` heads projecting `[256, 512, 1024, 2048]` to `out_channels = 512` for each modality. |
-| Dual Detection Heads | `main.py` & `fusion/dual_CNN.py` (`DualGeneralizedRCNN`) | Independent RPNs (`rpn_camera`, `rpn_sonar`; anchor sizes `32, 64, 128, 256`; aspect ratios `0.5, 1.0, 2.0`) and `MultiScaleRoIAlign` (`["c2", "c3", "c4", "c5"]`, `output_size=7`, `sampling_ratio=2`) RoI heads returning `(camera_detections, sonar_detections, losses)`. |
+- **Pretraining strategy:** Both ResNet-50 backbones start from COCO weights, are first fine-tuned individually on domain datasets (**SeaClear** for camera, **UATD** for sonar), and are then trained jointly on paired **UMOD** data (4:1:5 train/val/test split).
+- **Attention & cross-modal fusion (`fusion/feature_fusion.py`):** Serial **CBAM** (`ChannelAttention -> SpatialAttention`) enhances intra-modal features (empirically applied to the camera branch in final experiments, as omitting sonar CBAM yielded better overall performance), while bidirectional **Multi-Head Attention (MHA)** exchanges features across `c3` (512d, 4 heads), `c4` (1024d, 8 heads), and `c5` (2048d, 8 heads). Positional embeddings between sensors are omitted because UMOD lacks cross-modal calibration data while keeping a fixed sensor pose.
+- **Two-stage stepwise gating:** During fusion training, ResNet-50 and CBAM are frozen while MHA, dual FPNs (`out_channels = 512`), and dual RPN/RoI heads are trained. Because pretrained branches can otherwise push zero-initialized MHA weights toward `0` (suppressing fusion), a **LayerNorm + gating** mechanism is applied: **Stage 1** ramps the gate along a fixed stepwise schedule (best schedule `S-0.3`: `0.01 -> 0.03 -> 0.1 -> 0.2 -> 0.3`), and **Stage 2** unfreezes the gate for end-to-end fine-tuning.
+- **UMOD summary (Report Table 6.6):** Feature-level fusion improves average mAP over single-modal baselines (`0.337`) to `0.346` (default fusion), `0.351` (dual gating `S-0.3`, pushing sonar mAP to `0.395` / mAP50 `0.715`), and `0.354` (single gating: camera ungated, sonar `S-0.3`, camera `0.331` / sonar `0.377`).
 
-### Minimal Usage (Model Assembly)
+### Minimal Usage
 
 ```python
 import torch
@@ -47,66 +44,43 @@ from torchvision.models import ResNet50_Weights
 from main import assemble_model
 
 model = assemble_model(
-    class_num=4,  # background + target classes
+    class_num=4,
     sonar_weight=ResNet50_Weights.DEFAULT,
     camera_weight=ResNet50_Weights.DEFAULT,
 )
 model.eval()
 
-# Paired input lists of [C, H, W] float tensors in [0, 1]
 cam_imgs = [torch.rand(3, 720, 1280)]
 son_imgs = [torch.rand(3, 720, 1280)]
-
 with torch.no_grad():
     cam_preds, son_preds, losses = model(cam_imgs, son_imgs)
 ```
 
-During training (`model.train()`), pass both `targets_camera` and `targets_sonar` (standard TorchVision detection target dictionaries containing `boxes` and `labels`); `losses` is returned as `{"camera": {...}, "sonar": {...}}` containing both RPN and RoI head losses for each modality.
-
 ---
 
-## 2. Decision-Level Environmental Weight Regressor
+## 2. Decision-Level Fusion (Degradation-Aware Weighting)
 
-To support environment-aware decision-level fusion, `fusion/decision_weight_regressor.py` trains a `RandomForestRegressor` (`n_estimators=300`, `min_samples_leaf=50`, `random_state=10086`) to predict an optical modality reliability weight (`camera_weight`) from water turbidity and lighting level.
+While feature-level fusion adapts to water conditions only implicitly, decision-level fusion explicitly maps measured turbidity and illumination to a dynamic optical reliability weight $w_{\text{cam}} \in [0, 2.1]$ (with sonar weight fixed at $w_{\text{sonar}} = 1$).
 
-### Dataset (`data_weight.csv`)
+### From Prototype to Final Analytical Formula
 
-| Property | Value |
-|---|---|
-| Total rows | `9,205` across `33` experiments (`Exp_id`) |
-| Real vs. synthetic-light rows | `1,315` real (`synthetic_light == 0`), `7,890` synthetic-light |
-| Input features | `ntu_avg` (`1.04`–`58.27` NTU), `light_level` (`0.25`–`1.0`) |
-| Target | `camera_weight` (`0.0`–`1.8`) |
+Because no open-source paired dataset provides calibrated turbidity, illuminance, and optimal fusion weights, an oracle reference curve (`data_weight.csv`, 9,205 rows across 33 experiments built from the AAU TUB dataset) was generated by distilling physical priors from an LLM and manually calibrating reference points.
 
-### Cross-Validation Results (`fusion/regressor_929943.out`)
+- **Earlier Random Forest prototype (included in repo, *not* the final method):** `fusion/decision_weight_regressor.py` and `camera_weight_rf.joblib` represent an initial `RandomForestRegressor` exploration (`n_estimators=300`, `min_samples_leaf=50`; 5-fold `GroupKFold` MAE `0.1286` across all rows and `0.1811` on real-light rows in `fusion/regressor_929943.out`).
+- **Final adopted method (Report Eq. 6.1):** Instead of the Random Forest, the final system fits a compact, physically interpretable analytical formula combining **exponential decay** in turbidity $N$ (NTU) with **sigmoid saturation** in light level $L \in \{0.25, 0.5, 0.75, 1.0\}$:
 
-Evaluated on Slurm node `ailab-l4-08` using 5-fold `GroupKFold` grouped by `Exp_id` (ensuring no experiment leaks across train/validation splits):
+$$w_{\text{cam}} = 2.1\, e^{-0.12\, N} \cdot \sigma\big(20\,(L - 0.45)\big), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}$$
 
-- **Mean MAE (all rows):** `0.1286`
-- **Mean MAE (real rows only):** `0.1811`
+The exponential term captures rapid optical degradation at low turbidity followed by a gentler tail in turbid water, while the sigmoid saturates once illumination is sufficient. Sanity checks confirm consistent behavior across datasets: on AAU TUB ($L = 1$), $N = 2.31\text{ NTU} \rightarrow w_{\text{cam}} = 1.59$ and $N = 10.92\text{ NTU} \rightarrow w_{\text{cam}} = 0.566$; on clear AAU perception-tank images ($N = 0.120\text{ NTU}, L = 1$), $w_{\text{cam}} = 2.07$.
 
-### Loading the Pre-Trained Regressor
-
-```python
-import joblib
-import pandas as pd
-
-rf_model = joblib.load("camera_weight_rf.joblib")
-sample = pd.DataFrame({"ntu_avg": [5.0, 25.0], "light_level": [1.0, 0.5]})
-camera_weights = rf_model.predict(sample)
-print(camera_weights)
-```
-
-*(Note: `fusion/decision_weight_regressor.py` and `fusion/decision_fusion.py` currently contain cluster-specific paths from the Slurm environment; update those paths to local relative paths when running locally.)*
+*Scope note:* Full cross-modal bounding-box fusion requires calibrated coordinate transformation between camera and sonar planes (unavailable in UMOD and restricted by perception-tank turbidity regulations), so end-to-end decision-level box merging is left as future work.
 
 ---
 
 ## Dependencies
 
-Core Python packages required by the modules in this repository:
-
 - `torch`, `torchvision` (feature-level fusion model)
-- `scikit-learn`, `pandas`, `numpy`, `joblib` (decision-level weight regressor)
+- `scikit-learn`, `pandas`, `numpy`, `joblib` (Random Forest prototype & CSV processing)
 
 ---
 
@@ -119,7 +93,7 @@ Core Python packages required by the modules in this repository:
 
 ### Documentation & AI Disclosure
 
-This `README.md` was drafted with AI assistance directly from the files in this repository. All other source code, model implementations, and experimental files in this repository were authored manually (aside from the third-party modules credited above) and are not AI-generated.
+This `README.md` was drafted with AI assistance based on the repository files and Chapter 6 of the project report. All other source code, model implementations, and experimental files in this repository were authored manually (aside from the third-party modules credited above) and are not AI-generated.
 
 ---
 
