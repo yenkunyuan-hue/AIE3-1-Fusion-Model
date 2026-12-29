@@ -99,5 +99,5 @@ This `README.md` was drafted with AI assistance based on the repository files an
 
 ## Related Project Repositories
 
-- **Data Collection Rig & ROS 2 Drivers:** [AIE3-1-Driver-File](https://github.com/yenkunyuan-hue/AIE3-1-Driver-File)
-- **Multimodal Annotation Tool:** [AIE3-1-Annotation-Tool](https://github.com/yenkunyuan-hue/AIE3-1-Annotation-Tool)
+- **Hardware Rig & ROS 2 Drivers:** [AIE3-1-Driver-File](https://github.com/yenkunyuan-hue/AIE3-1-Driver-File) — drives the underwater hardware rig (camera, sonar, environmental sensors, linear actuator, and lighting) to record synchronized multimodal datasets.
+- **Multimodal Annotation Tool:** [AIE3-1-Annotation-Tool](https://github.com/yenkunyuan-hue/AIE3-1-Annotation-Tool) — local web tool for re-rendering `.npz` sonar point clouds, annotating paired optical/sonar frames, and exporting COCO datasets.
